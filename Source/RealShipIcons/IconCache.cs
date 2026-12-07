@@ -18,6 +18,9 @@ namespace RealShipIcons
         /// <summary>Longest dimension of the craft in metres (0 = unknown).</summary>
         public float Extent;
 
+        /// <summary>Drawn this much bigger when the picture is stretched to fit engine exhausts, so the craft itself keeps its size.</summary>
+        public float Comp = 1f;
+
         /// <summary>The photographed pixels, before the exposure setting is applied.</summary>
         public Color32[] Base;
         public float Exposure = 1f;
@@ -196,6 +199,7 @@ namespace RealShipIcons
             e.Exposure = -1f;               // force the texture to be filled with the current exposure
             ApplyExposure(e);
             e.Extent = extent;
+            if (r.Comp > 0f) e.Comp = r.Comp;
             Stale.Remove(id);
 
             float old;

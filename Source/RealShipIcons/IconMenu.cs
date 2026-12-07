@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using KSP.UI.Screens;
 using UnityEngine;
 using UnityEngine.UI;
@@ -93,8 +94,13 @@ namespace RealShipIcons
 
             // keep clicks and scrolling over the window from reaching the map camera / vessel nodes
             bool vis = Visible();
+            if (!vis) SetPresetKeyLock(false);
             bool hover = vis && window.Contains(new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y));
-            SetLock(hover);
+            // Locking the camera controls the whole time the cursor rests on the menu made the map camera turn along with
+            // a spinning vessel, so the lock is only held while a mouse button or the wheel is in use over the menu.
+            if (hover && (Input.GetMouseButton(0) || Input.GetMouseButton(1) || Input.GetMouseButton(2) || Mathf.Abs(Input.mouseScrollDelta.y) > 0.001f))
+                lockUntil = Time.unscaledTime + 0.25f;
+            SetLock(hover && Time.unscaledTime < lockUntil);
             MouseOverMenu = hover;
             UpdateBlocker(vis);
         }
@@ -139,6 +145,8 @@ namespace RealShipIcons
             return MapView.MapIsEnabled;
         }
 
+        private float lockUntil;
+
         private void SetLock(bool on)
         {
             if (on == lockSet) return;
@@ -160,7 +168,7 @@ namespace RealShipIcons
             GUI.skin = HighLogic.Skin;
             // Shrink the window only when its content actually changes. Resetting the height every frame made it
             // flicker, especially while being dragged.
-            int sig = tab * 16 + (Settings.SizeScaling ? 1 : 0) + (InTrackingStation ? 2 : 0) + (Settings.OrbitTrails ? 4 : 0) + (Settings.CustomLabels ? 8 : 0) + (typesOpen ? 1024 : 0);
+            int sig = tab * 16 + (InTrackingStation ? 2 : 0) + (Settings.OrbitTrails ? 4 : 0) + (Settings.CustomLabels ? 8 : 0) + (typesOpen ? 1024 : 0) + (Settings.NotesEnabled ? 4096 : 0) + (Settings.PinnedEnabled ? 8192 : 0) + (presetsOpen ? 16384 : 0) + presetNames.Count * 32768;
             if (sig != layoutSig)
             {
                 layoutSig = sig;
@@ -184,8 +192,8 @@ namespace RealShipIcons
             VesselType.Station, VesselType.Base, VesselType.Relay, VesselType.EVA, VesselType.Debris
         };
         private static readonly string[] OrientationLabels = { "Real Direction", "Fixed" };
-        private static readonly string[] TabLabels = { "Icons", "Labels", "Orbits", "Camera" };
-        private static readonly string[] TabLabelsStation = { "Icons", "Labels", "Orbits" };   // no camera tab in the tracking station
+        private static readonly string[] TabLabels = { "Icons", "Labels", "Label Sorter", "Orbits", "Camera" };
+        private static readonly string[] TabLabelsStation = { "Icons", "Labels", "Label Sorter", "Orbits" };   // no camera tab in the tracking station
 
         private int tab;
         private bool typesOpen;
@@ -204,11 +212,13 @@ namespace RealShipIcons
             {
                 case 0: DrawStandard(); break;
                 case 1: DrawLabels(); break;
-                case 2: DrawOrbits(); break;
+                case 2: DrawTelemTab(); break;
+                case 3: DrawOrbits(); break;
                 default: DrawVesselCamera(); break;
             }
 
             GUILayout.Space(4f);
+            if (tab == 0) DrawPresets(); else SetPresetKeyLock(false);
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Reset this tab")) ResetTab();
             if (GUILayout.Button("Close")) CloseWindow();
@@ -227,14 +237,14 @@ namespace RealShipIcons
                     Settings.Enabled = true;
                     Settings.MapIconScale = 1f;
                     Settings.ListIconScale = 1f;
-                    Settings.SizeScaling = true;
                     Settings.SizeGrowth = 1f;
+                    Settings.MinSizeScale = 1f;
                     Settings.Exposure = 1f;
                     Settings.Orientation = IconOrientation.RealDirection;
                     Settings.Quality = 1;
                     Settings.Animated = false;
-                    Settings.Declutter = true;
                     Settings.HoverGrow = true;
+                    Settings.HoverArea = 0.6f;
                     Settings.IconOutline = true;
                     for (int i = 0; i < Settings.MenuTypes.Length; i++) Settings.SetTypeEnabled(Settings.MenuTypes[i], true);
                     Settings.ShowDebris = true;
@@ -245,8 +255,16 @@ namespace RealShipIcons
                     Settings.LabelScale = 1f;
                     Settings.LabelBox = true;
                     Settings.AccentStripes = false;
+                    Settings.SpreadLabels = true;
+                    Settings.NotesEnabled = false;
+                    Settings.DropdownButton = true;
+                    Settings.NotesMode = 2;
+                    Settings.PinnedEnabled = false;
                     break;
                 case 2:
+                    Settings.ResetAdvTopics();
+                    break;
+                case 3:
                     Settings.OrbitTrails = false;
                     Settings.TrailLength = 0.25f;
                     break;
@@ -281,15 +299,19 @@ namespace RealShipIcons
                 if (Changed(v, Settings.ListIconScale)) { Settings.ListIconScale = Round(v); Touch(); }
             }
 
-            bool b = GUILayout.Toggle(Settings.SizeScaling, "Larger craft get larger Icons");
-            if (b != Settings.SizeScaling) { Settings.SizeScaling = b; Touch(); }
+            GUILayout.Label("Ship Size Influence: " + Settings.SizeGrowth.ToString("0.0"));
+            v = GUILayout.HorizontalSlider(Settings.SizeGrowth, 0.1f, 2.5f);
+            if (Changed(v, Settings.SizeGrowth)) { Settings.SizeGrowth = Round(v); Touch(); }
 
-            if (Settings.SizeScaling)
-            {
-                GUILayout.Label("Ship Size Influence: " + Settings.SizeGrowth.ToString("0.0"));
-                v = GUILayout.HorizontalSlider(Settings.SizeGrowth, 0.5f, 2.5f);
-                if (Changed(v, Settings.SizeGrowth)) { Settings.SizeGrowth = Round(v); Touch(); }
-            }
+            float basePx = IconSwapper.BaseIconPx;
+            GUILayout.Label("Minimum icon size: " + Settings.MinSizeScale.ToString("0.00") + "x" +
+                            (basePx > 1f ? "  (" + Mathf.RoundToInt(basePx * Settings.MapIconScale * Settings.MinSizeScale) + " px)" : ""));
+            v = GUILayout.HorizontalSlider(Settings.MinSizeScale, 0.25f, 3f);
+            if (Changed(v, Settings.MinSizeScale)) { Settings.MinSizeScale = Round(v); Touch(); }
+
+            GUILayout.Label("Icon hover area: " + Settings.HoverArea.ToString("0.0") + "x");
+            v = GUILayout.HorizontalSlider(Settings.HoverArea, 0.2f, 2f);
+            if (Changed(v, Settings.HoverArea)) { Settings.HoverArea = Round(v); Touch(); }
 
             GUILayout.Label("Icon Brightness: " + Settings.Exposure.ToString("0.00"));
             v = GUILayout.HorizontalSlider(Settings.Exposure, 0.3f, 2.5f);
@@ -303,16 +325,13 @@ namespace RealShipIcons
             int qq = GUILayout.SelectionGrid(Settings.Quality, QualityLabels, 3);
             if (qq != Settings.Quality) { Settings.Quality = qq; Touch(); }
 
-            b = GUILayout.Toggle(Settings.Animated, "Animated icon (flown vessel)");
+            bool b = GUILayout.Toggle(Settings.Animated, "Animated icon (current vessel)");
             if (b != Settings.Animated)
             {
                 Settings.Animated = b;
                 if (b) VesselCapturer.RequestRefreshAll();   // a full photo of every vessel prepares the cheap repeat photos
                 Touch();
             }
-
-            b = GUILayout.Toggle(Settings.Declutter, "Fade icons that overlap");
-            if (b != Settings.Declutter) { Settings.Declutter = b; Touch(); }
 
             b = GUILayout.Toggle(Settings.HoverGrow, "Enlarge icon on hover");
             if (b != Settings.HoverGrow) { Settings.HoverGrow = b; Touch(); }
@@ -325,7 +344,7 @@ namespace RealShipIcons
 
         private void DrawOrbits()
         {
-            bool b = GUILayout.Toggle(Settings.OrbitTrails, "Orbit trails");
+            bool b = GUILayout.Toggle(Settings.OrbitTrails, "Orbit trails - longer trails = more performance cost");
             if (b != Settings.OrbitTrails) { Settings.OrbitTrails = b; Touch(); }
             if (Settings.OrbitTrails)
             {
@@ -340,12 +359,18 @@ namespace RealShipIcons
 
         }
 
-        private static readonly string[] FieldTitles = { "Name", "Telem", "Telem+", "Fuel" };
+        private static readonly string[] FieldTitles = { "Name", "Telemetry", "Telemetry+" };
         private static readonly string[] ModeNames = { "Off", "Hover", "Always" };
         private static readonly Color[] ModeTints =
         {
             new Color(0.65f, 0.65f, 0.65f), Color.white, new Color(0.6f, 1f, 0.65f)
         };
+
+        /// <summary>With the dropdown button enabled, "Off" for Telemetry+ reads "Toggle" (the chevron opens it).</summary>
+        private static string ModeName(int mode, int field)
+        {
+            return (mode == 0 && field == Settings.LabelAdv && Settings.DropdownButton) ? "Toggle" : ModeNames[mode];
+        }
 
         private static int NextMode(int mode, int field)
         {
@@ -364,12 +389,14 @@ namespace RealShipIcons
             GUILayout.Label("Label Selector");
             GUILayout.BeginHorizontal();
             GUILayout.Space(56f);
-            for (int f = 0; f < 4; f++)
+            for (int f = 0; f < 3; f++)
             {
-                if (GUILayout.Button(FieldTitles[f], GUILayout.Width(70f)))
+                if (GUILayout.Button(FieldTitles[f], GUILayout.Width(92f)))
                 {
                     int next = NextMode(Settings.LabelModeFor(LabelTypes[0], f), f);
                     for (int i = 0; i < LabelTypes.Length; i++) Settings.SetLabelMode(LabelTypes[i], f, next);
+                    Settings.SetRoleMode(true, f, next);
+                    Settings.SetRoleMode(false, f, next);
                     Touch();
                 }
             }
@@ -380,11 +407,11 @@ namespace RealShipIcons
             {
                 GUILayout.BeginHorizontal();
                 GUILayout.Label(LabelTypes[i].ToString(), GUILayout.Width(56f));
-                for (int f = 0; f < 4; f++)
+                for (int f = 0; f < 3; f++)
                 {
                     int cur = Settings.LabelModeFor(LabelTypes[i], f);
                     GUI.color = ModeTints[cur];
-                    if (GUILayout.Button(ModeNames[cur], GUILayout.Width(70f)))
+                    if (GUILayout.Button(ModeName(cur, f), GUILayout.Width(92f)))
                     {
                         Settings.SetLabelMode(LabelTypes[i], f, NextMode(cur, f));
                         Touch();
@@ -394,6 +421,75 @@ namespace RealShipIcons
                 GUILayout.EndHorizontal();
             }
 
+            for (int r = 0; r < 2; r++)
+            {
+                bool curRole = r == 0;
+                GUILayout.BeginHorizontal();
+                GUILayout.Label(curRole ? "Current" : "Target", GUILayout.Width(56f));
+                for (int f = 0; f < 3; f++)
+                {
+                    int cur = Settings.RoleModeFor(curRole, f);
+                    GUI.color = ModeTints[cur];
+                    if (GUILayout.Button(ModeName(cur, f), GUILayout.Width(92f)))
+                    {
+                        Settings.SetRoleMode(curRole, f, NextMode(cur, f));
+                        Touch();
+                    }
+                }
+                GUI.color = old;
+                GUILayout.EndHorizontal();
+            }
+
+            if (Settings.PinnedEnabled)
+            {
+                GUILayout.BeginHorizontal();
+                GUILayout.Label("Pinned", GUILayout.Width(56f));
+                for (int f = 0; f < 3; f++)
+                {
+                    int cur = Settings.PinnedModeFor(f);
+                    GUI.color = ModeTints[cur];
+                    GUI.enabled = f != Settings.LabelName;      // the name of a pinned vessel is always shown
+                    if (GUILayout.Button(ModeName(cur, f), GUILayout.Width(92f)))
+                    {
+                        Settings.SetPinnedMode(f, NextMode(cur, f));
+                        Touch();
+                    }
+                    GUI.enabled = true;
+                }
+                GUI.color = old;
+                GUILayout.EndHorizontal();
+            }
+        }
+
+        /// <summary>Label Sorter tab: switch each label line on or off and move it up or down.</summary>
+        private Vector2 telemScroll;
+
+        private void DrawTelemTab()
+        {
+            GUILayout.Label("Label sorter");
+            GUILayout.Label("Use the arrows to move items up/down. Use the toggles to turn items on/off");
+            int move = -1, dir = 0;
+            int n = Settings.AdvTopicCount, split = Settings.AdvSplit;
+            telemScroll = GUILayout.BeginScrollView(telemScroll, GUILayout.Height(620f));
+            for (int pos = 0; pos <= n; pos++)
+            {
+                if (pos == split) GUILayout.Label("\u2500\u2500\u2500 Telemetry+ (below) \u2500\u2500\u2500");
+                if (pos == n) break;
+                int id = Settings.AdvOrder[pos];
+                GUILayout.BeginHorizontal();
+                // the arrows sit side by side in a column on the left (down, then up), the name follows
+                GUI.enabled = pos < n - 1 || pos == split - 1;
+                if (GUILayout.Button("\u25BC", GUILayout.Width(30f))) { move = pos; dir = 1; }
+                GUI.enabled = pos > 0 || pos == split;
+                if (GUILayout.Button("\u25B2", GUILayout.Width(30f))) { move = pos; dir = -1; }
+                GUI.enabled = true;
+                bool on = Settings.AdvTopicOn(id);
+                bool nb = GUILayout.Toggle(on, Settings.AdvTopicNames[id]);
+                if (nb != on) { Settings.SetAdvTopic(id, nb); Touch(); }
+                GUILayout.EndHorizontal();
+            }
+            GUILayout.EndScrollView();
+            if (move >= 0) { Settings.MoveAdvTopic(move, dir); Touch(); }   // after the loop, so the layout stays stable
         }
 
         private void DrawLabels()
@@ -404,7 +500,7 @@ namespace RealShipIcons
             if (Settings.CustomLabels)
             {
                 GUILayout.Label("Label Scale: " + Settings.LabelScale.ToString("0.0") + "x");
-                float v = GUILayout.HorizontalSlider(Settings.LabelScale, 0.6f, 2.5f);
+                float v = GUILayout.HorizontalSlider(Settings.LabelScale, 0.1f, 2.5f);
                 if (Changed(v, Settings.LabelScale)) { Settings.LabelScale = Round(v); Touch(); }
 
                 bool bx = GUILayout.Toggle(Settings.LabelBox, "Box");
@@ -412,6 +508,26 @@ namespace RealShipIcons
 
                 bool ac = GUILayout.Toggle(Settings.AccentStripes, "Accent stripes");
                 if (ac != Settings.AccentStripes) { Settings.AccentStripes = ac; Touch(); }
+
+                bool sl = GUILayout.Toggle(Settings.SpreadLabels, "Labels move aside");
+                if (sl != Settings.SpreadLabels) { Settings.SpreadLabels = sl; Touch(); }
+
+                bool dd = GUILayout.Toggle(Settings.DropdownButton, "Dropdown button");
+                if (dd != Settings.DropdownButton) { Settings.DropdownButton = dd; Touch(); }
+
+                bool pe = GUILayout.Toggle(Settings.PinnedEnabled, "Pinned vessels");
+                if (pe != Settings.PinnedEnabled) { Settings.PinnedEnabled = pe; Touch(); }
+
+                bool ne = GUILayout.Toggle(Settings.NotesEnabled, "Notes");
+                if (ne != Settings.NotesEnabled) { Settings.NotesEnabled = ne; Touch(); }
+
+                if (Settings.NotesEnabled)
+                {
+                    GUILayout.Label("Show notes");
+                    int nm = GUILayout.SelectionGrid(Settings.NotesMode == 2 ? 0 : 1, new string[] { "Always", "On hover" }, 2);
+                    int nmv = nm == 0 ? 2 : 1;
+                    if (nmv != Settings.NotesMode) { Settings.NotesMode = nmv; Touch(); }
+                }
 
                 DrawLabelMatrix();
             }
@@ -464,14 +580,15 @@ namespace RealShipIcons
                 applyAt = 0f;
             }
 
-            GUILayout.Label(vesselName);
+            GUILayout.Label("Vessel: " + vesselName);
+            GUILayout.Label("Angle of the camera that takes pictures for this vessels icon");
             bool changed = false;
 
-            GUILayout.Label("Camera turn (yaw): " + Mathf.RoundToInt(vYaw) + " deg");
+            GUILayout.Label("Camera yaw: " + Mathf.RoundToInt(vYaw) + " deg");
             float f = Mathf.Round(GUILayout.HorizontalSlider(vYaw, -180f, 180f));
             if (f != vYaw) { vYaw = f; changed = true; }
 
-            GUILayout.Label("Camera tilt (pitch): " + Mathf.RoundToInt(vPitch) + " deg");
+            GUILayout.Label("Camera pitch: " + Mathf.RoundToInt(vPitch) + " deg");
             f = Mathf.Round(GUILayout.HorizontalSlider(vPitch, -80f, 80f));
             if (f != vPitch) { vPitch = f; changed = true; }
 
@@ -497,8 +614,106 @@ namespace RealShipIcons
             VesselCapturer.RequestRefresh(id);
         }
 
+        // ---- presets ----
+
+        private bool presetsOpen = true, presetsInit;
+        private List<string> presetNames = new List<string>();
+        private string presetName = "";
+        private string presetNotice = "";
+        private string confirmDelete;
+        private bool presetKeyLock;
+
+        private void SetPresetKeyLock(bool on)
+        {
+            if (on == presetKeyLock) return;
+            presetKeyLock = on;
+            if (on) InputLockManager.SetControlLock(ControlTypes.KEYBOARDINPUT, "RealShipIcons_PresetName");
+            else InputLockManager.RemoveControlLock("RealShipIcons_PresetName");
+        }
+
+        /// <summary>Everything the four settings tabs hold back to its defaults (the per-vessel cameras stay).</summary>
+        private void ResetAllTabs()
+        {
+            int keep = tab;
+            for (int t = 0; t < 4; t++) { tab = t; ResetTab(); }
+            tab = keep;
+        }
+
+        private void AfterSettingsReplaced()
+        {
+            VesselCapturer.RequestRefreshAll();          // orientation / quality / size may have changed
+            layoutSig = -1;
+            Touch();
+        }
+
+        private void DrawPresets()
+        {
+            if (!presetsInit) { presetsInit = true; presetNames = Settings.PresetNames(); }
+            if (GUILayout.Button(presetsOpen ? "Presets \u25B2" : "Presets \u25BC"))
+            {
+                presetsOpen = !presetsOpen;
+                confirmDelete = null;
+                presetNotice = "";
+                if (presetsOpen) presetNames = Settings.PresetNames();
+            }
+            if (!presetsOpen) { SetPresetKeyLock(false); return; }
+
+            string loadName = null, delName = null;
+            bool loadDefaults = false;
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Defaults");
+            if (GUILayout.Button("Load", GUILayout.Width(70f))) loadDefaults = true;
+            GUILayout.Space(70f);
+            GUILayout.EndHorizontal();
+            for (int i = 0; i < presetNames.Count; i++)
+            {
+                GUILayout.BeginHorizontal();
+                GUILayout.Label(presetNames[i]);
+                if (GUILayout.Button("Load", GUILayout.Width(70f))) loadName = presetNames[i];
+                bool sure = confirmDelete == presetNames[i];
+                if (GUILayout.Button(sure ? "Sure?" : "Delete", GUILayout.Width(70f)))
+                {
+                    if (sure) delName = presetNames[i]; else confirmDelete = presetNames[i];
+                }
+                GUILayout.EndHorizontal();
+            }
+            GUILayout.BeginHorizontal();
+            GUI.SetNextControlName("RSI_PresetName");
+            presetName = GUILayout.TextField(presetName, 24);
+            if (GUILayout.Button("Save as preset", GUILayout.Width(120f)))
+            {
+                string clean = Settings.CleanPresetName(presetName);
+                if (clean.Length == 0) presetNotice = "Type a name for the preset first.";
+                else if (Settings.SavePreset(clean))
+                {
+                    presetNotice = "Saved \"" + clean + "\".";
+                    presetNames = Settings.PresetNames();
+                    presetName = "";
+                }
+                else presetNotice = "Could not save the preset.";
+            }
+            GUILayout.EndHorizontal();
+            SetPresetKeyLock(GUI.GetNameOfFocusedControl() == "RSI_PresetName");
+            if (presetNotice.Length > 0) GUILayout.Label(presetNotice);
+
+            if (loadDefaults) { ResetAllTabs(); AfterSettingsReplaced(); presetNotice = "Loaded the defaults."; }
+            if (loadName != null)
+            {
+                presetNotice = Settings.LoadPreset(loadName) ? "Loaded \"" + loadName + "\"." : "Could not load \"" + loadName + "\".";
+                AfterSettingsReplaced();
+            }
+            if (delName != null)
+            {
+                Settings.DeletePreset(delName);
+                presetNames = Settings.PresetNames();
+                confirmDelete = null;
+                presetNotice = "Deleted \"" + delName + "\".";
+            }
+        }
+
         private void CloseWindow()
         {
+            SetPresetKeyLock(false);
             open = false;
             if (button != null) button.SetFalse(false);
         }

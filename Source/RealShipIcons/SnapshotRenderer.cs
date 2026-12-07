@@ -18,6 +18,8 @@ namespace RealShipIcons
         public Vector3 CenterWorld;  // framing, kept so animation frames can reuse it
         public Quaternion Rot;
         public float HalfZ;
+        public float Crop;           // world size of the picture frame (grows when exhausts are in the picture)
+        public float Comp;           // icon size compensation for a stretched frame (0 = leave the stored value alone)
     }
 
     /// <summary>
@@ -277,6 +279,7 @@ namespace RealShipIcons
                 result.Width = animW;
                 result.Height = animH;
                 result.Extent = animExtent;
+                result.Crop = animOrtho;
                 result.HasNose = false;          // keep the orientation stored by the full photo
             }
             finally
@@ -667,6 +670,7 @@ namespace RealShipIcons
                 result.Width = w;
                 result.Height = h;
                 result.Extent = maxDim;
+                result.Crop = ortho;
                 result.NoseDir = noseDir;
                 result.NoseAngle = noseAngle;
                 result.CenterWorld = centerWorld;

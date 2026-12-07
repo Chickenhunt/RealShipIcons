@@ -40,7 +40,6 @@ namespace RealShipIcons
         /// Bigger craft get a bigger icon on the map: scale = (longest dimension / reference) ^ (exponent * influence).
         /// influence 1.0 is the standard behaviour; higher values make size differences count for more.
         /// </summary>
-        public static bool SizeScaling = true;
         public static float SizeReference = 5f;
         public static float SizeExponent = 0.4f;
         public static float SizeGrowth = 1f;
@@ -53,7 +52,10 @@ namespace RealShipIcons
         public static float RefreshMul { get { return Quality == 0 ? 2f : (Quality == 2 ? 0.5f : 1f); } }
 
         /// <summary>Fade out the smaller of two map icons that sit on top of each other.</summary>
-        public static bool Declutter = true;
+        /// <summary>Labels of other vessels step aside from the hovered, selected or flown vessel's label.</summary>
+        public static bool SpreadLabels = true;
+        /// <summary>Icons only move aside for vessels closer than this (km); farther apart, the player just moves the camera.</summary>
+        public static float SpreadRangeKm = 35f;
 
         /// <summary>Orbit look: short trail behind each vessel, full orbit only on hover.</summary>
         public static bool OrbitTrails = false;
@@ -63,7 +65,104 @@ namespace RealShipIcons
         public static bool CustomLabels = true;
         public static bool IconOutline = true;
         public static bool AccentStripes = false;
+
+        /// <summary>Telem+ content: which lines are on (a bit per topic) and the order they appear in.</summary>
+        public const int AdvAp = 0, AdvPe = 1, AdvInc = 2, AdvPeriod = 3, AdvCrew = 4, AdvSoi = 5, AdvManeuver = 6,
+                         AdvStatus = 7, AdvBiome = 8, AdvMass = 9, AdvAge = 10, AdvLevel = 11,
+                         AdvEcc = 12, AdvNextApPe = 13, AdvOrbitType = 14, AdvParts = 15, AdvSolar = 16, AdvTwr = 17, AdvDv = 18,
+                         AdvTarget = 19, AdvOrbits = 20, AdvSignal = 21, AdvDims = 22, AdvScience = 23, AdvFuel = 24, AdvVel = 25, AdvAlt = 26, AdvType = 27;
+        public const int AdvTopicCount = 28;
+        public static readonly string[] AdvTopicNames =
+            { "Apoapsis", "Periapsis", "Inclination", "Period", "Crew", "SOI change", "Maneuver", "Status", "Biome", "Mass", "Vessel age", "Kerbal level",
+              "Eccentricity", "Next Ap/Pe time", "Orbit type", "Part count", "Solar efficiency", "TWR", "Delta-v", "Distance to target", "Orbits completed", "Signal",
+              "Dimensions", "Science stored", "Fuel bar", "Velocity", "Altitude", "Vessel type" };
+        public const int AdvTopicsAll = (1 << AdvTopicCount) - 1;
+        public const int AdvTopicsDefault = AdvTopicsAll & ~((1 << AdvMass) | (1 << AdvAge) | (1 << AdvNextApPe) | (1 << AdvEcc) | (1 << AdvParts) |
+                                                     (1 << AdvSolar) | (1 << AdvTwr) | (1 << AdvOrbits) | (1 << AdvSignal) | (1 << AdvDims) | (1 << AdvScience) | (1 << AdvType));
+        public static int AdvTopics = AdvTopicsDefault;
+        private static readonly int[] AdvOrderDefault =
+        {
+            AdvVel, AdvAlt, AdvCrew, AdvLevel,
+            AdvStatus, AdvType, AdvBiome, AdvOrbitType, AdvAp, AdvPe, AdvEcc, AdvInc, AdvPeriod, AdvNextApPe, AdvOrbits, AdvSoi, AdvManeuver,
+            AdvParts, AdvDims, AdvMass, AdvTwr, AdvSolar, AdvSignal, AdvScience, AdvAge, AdvTarget, AdvDv, AdvFuel
+        };
+        /// <summary>The first AdvSplit lines of the order belong to the base Telemetry part of the label, the rest to Telemetry+.</summary>
+        public static int AdvSplit = 4;
+        public static readonly int[] AdvOrder = (int[])AdvOrderDefault.Clone();
+        public static bool AdvTopicOn(int topic) { return (AdvTopics & (1 << topic)) != 0; }
+        public static void SetAdvTopic(int topic, bool on) { AdvTopics = on ? (AdvTopics | (1 << topic)) : (AdvTopics & ~(1 << topic)); }
+
+        /// <summary>
+        /// Moves the line at list position pos up (delta -1) or down (+1). The first Telemetry+ line moving up joins the
+        /// base Telemetry part; the last base line moving down leaves it.
+        /// </summary>
+        public static void MoveAdvTopic(int pos, int delta)
+        {
+            if (pos < 0 || pos >= AdvTopicCount) return;
+            if (delta < 0 && pos == AdvSplit) { AdvSplit++; return; }
+            if (delta > 0 && pos == AdvSplit - 1) { AdvSplit--; return; }
+            int to = pos + delta;
+            if (to < 0 || to >= AdvTopicCount) return;
+            int t = AdvOrder[pos]; AdvOrder[pos] = AdvOrder[to]; AdvOrder[to] = t;
+        }
+
+        public static void ResetAdvTopics()
+        {
+            AdvTopics = AdvTopicsDefault;
+            AdvSplit = 4;
+            for (int i = 0; i < AdvTopicCount; i++) AdvOrder[i] = AdvOrderDefault[i];
+        }
+
+        private static string AdvOrderToString()
+        {
+            string r = "";
+            for (int i = 0; i < AdvTopicCount; i++) r += (i > 0 ? "," : "") + AdvOrder[i];
+            return r;
+        }
+
+        private static void AdvOrderFromString(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            List<int> list = new List<int>();
+            foreach (string part in text.Split(','))
+            {
+                int v;
+                if (!int.TryParse(part.Trim(), out v) || v < 0 || v >= AdvTopicCount || list.Contains(v)) return;
+                list.Add(v);
+            }
+            // an order saved by an older version: Kerbal level goes under Status, other new lines at the bottom
+            if (list.Count < AdvTopicCount && list.Count >= 11 && !list.Contains(AdvLevel))
+            {
+                int at = list.IndexOf(AdvStatus);
+                list.Insert(at >= 0 ? at + 1 : list.Count, AdvLevel);
+            }
+            for (int i = 0; i < AdvTopicCount && list.Count < AdvTopicCount; i++)
+                if (!list.Contains(i)) list.Add(i);
+            if (list.Count != AdvTopicCount) return;
+            for (int i = 0; i < AdvTopicCount; i++) AdvOrder[i] = list[i];
+        }
+
+        private const string AdvVersion = "7";
+
+        private static void ReadAdvTopics(ConfigNode n)
+        {
+            // Topics and order saved before the defaults were reworked (no advVersion) are not used, so the new defaults apply once.
+            if (n.GetValue("advVersion") != AdvVersion) return;
+            if (n.HasValue("advTopics4")) ReadInt(n, "advTopics4", ref AdvTopics, 0, AdvTopicsAll);
+            ReadInt(n, "advSplit", ref AdvSplit, 0, AdvTopicCount);
+            AdvOrderFromString(n.GetValue("advOrder"));
+        }
         public static bool HoverGrow = true;
+        /// <summary>Notes: the note button next to a vessel's name (Enable), and when notes are drawn (2 = always, 1 = on hover).</summary>
+        public static bool NotesEnabled = false;
+        /// <summary>How big the area around an icon is that counts as hovering it (1.0 = standard).</summary>
+        public static float HoverArea = 0.6f;
+        /// <summary>The chevron button on labels whose Telemetry+ is off, and whether it is currently open (for every vessel but pinned ones).</summary>
+        public static bool DropdownButton = true;
+        public static bool DropdownOpen = false;
+        public static int NotesMode = 2;
+        /// <summary>Pinned vessels: the pin button and the Pinned label row.</summary>
+        public static bool PinnedEnabled = false;
 
         /// <summary>
         /// When each part of the label under an icon shows, per vessel type: 0 = off, 1 = on hover, 2 = always.
@@ -101,8 +200,47 @@ namespace RealShipIcons
             m[field] = Math.Max(canBeOff ? 0 : 1, Math.Min(2, mode));
         }
 
+        /// <summary>Label parts for pinned vessels (same codes as above): name and telemetry always, Telem+ and fuel off.</summary>
+        private static readonly int[] PinnedModes = { 2, 2, 0, 0 };
+
+        public static int PinnedModeFor(int field) { return PinnedModes[field]; }
+
+        public static void SetPinnedMode(int field, int mode)
+        {
+            if (field == LabelName) { PinnedModes[0] = 2; return; }   // a pinned vessel's name is always shown
+            bool canBeOff = field == LabelAdv || field == LabelFuel;
+            PinnedModes[field] = Math.Max(canBeOff ? 0 : 1, Math.Min(2, mode));
+        }
+
+        /// <summary>Label parts for the current vessel and its target (same codes as for the vessel types).</summary>
+        private static readonly int[] CurrentModes = { 2, 1, 0, 0 };
+        private static readonly int[] TargetModes = { 2, 1, 0, 0 };
+
+        public static int RoleModeFor(bool current, int field) { return (current ? CurrentModes : TargetModes)[field]; }
+
+        public static void SetRoleMode(bool current, int field, int mode)
+        {
+            int[] m = current ? CurrentModes : TargetModes;
+            bool canBeOff = field == LabelAdv || field == LabelFuel;
+            if (mode == 0 && !canBeOff) mode = 1;
+            m[field] = Math.Max(0, Math.Min(2, mode));
+        }
+
+        /// <summary>The mode that applies to one vessel: pinned, then current vessel, then target vessel, then its type.</summary>
+        public static int ResolveMode(bool pinned, bool isCurrent, bool isTarget, VesselType t, int field)
+        {
+            if (pinned) return PinnedModeFor(field);
+            if (isCurrent) return CurrentModes[field];
+            if (isTarget) return TargetModes[field];
+            return LabelModeFor(t, field);
+        }
+
+        private static int PinnedResetDefault(int field) { return field == 0 ? 2 : (field >= 2 ? 0 : 1); }
+
         public static void ResetLabelModes()
         {
+            for (int i = 0; i < 4; i++) { CurrentModes[i] = PinnedResetDefault(i); TargetModes[i] = PinnedResetDefault(i); }
+            PinnedModes[0] = 2; PinnedModes[1] = 2; PinnedModes[2] = 0; PinnedModes[3] = 0;
             LabelModes.Clear();
             DefaultLabelMode = 1;
         }
@@ -269,7 +407,9 @@ namespace RealShipIcons
         }
 
         /// <summary>Saves the values the in-game menu can change (the cfg file is never rewritten).</summary>
-        public static void SaveUser()
+        public static void SaveUser() { SaveUserTo(UserFile); }
+
+        private static bool SaveUserTo(string file)
         {
             try
             {
@@ -280,74 +420,165 @@ namespace RealShipIcons
                 n.AddValue("animatedMode", Animated.ToString());
                 n.AddValue("enabled", Enabled.ToString());
                 n.AddValue("quality", Quality.ToString(CultureInfo.InvariantCulture));
-                n.AddValue("declutter", Declutter.ToString());
+                n.AddValue("spreadLabels", SpreadLabels.ToString());
                 n.AddValue("orbitTrails", OrbitTrails.ToString());
                 n.AddValue("customLabels", CustomLabels.ToString());
                 n.AddValue("hoverGrow", HoverGrow.ToString());
                 n.AddValue("iconOutline", IconOutline.ToString());
                 n.AddValue("accentStripes", AccentStripes.ToString());
+                n.AddValue("notesEnabled", NotesEnabled.ToString());
+                n.AddValue("dropdownButton", DropdownButton.ToString());
+                n.AddValue("dropdownOpen", DropdownOpen.ToString());
+                n.AddValue("hoverArea3", HoverArea.ToString("0.###", CultureInfo.InvariantCulture));
+                n.AddValue("advVersion", AdvVersion);
+                n.AddValue("advSplit", AdvSplit.ToString(CultureInfo.InvariantCulture));
+                n.AddValue("notesMode", NotesMode.ToString(CultureInfo.InvariantCulture));
+                n.AddValue("pinnedEnabled", PinnedEnabled.ToString());
+                n.AddValue("advTopics4", AdvTopics.ToString(CultureInfo.InvariantCulture));
+                n.AddValue("advOrder", AdvOrderToString());
                 n.AddValue("labelScale", LabelScale.ToString("0.###", CultureInfo.InvariantCulture));
                 n.AddValue("labelBox", LabelBox.ToString());
                 n.AddValue("labelModes2", LabelModesToString());
+                n.AddValue("labelPinned", "" + PinnedModes[0] + PinnedModes[1] + PinnedModes[2] + PinnedModes[3]);
+                n.AddValue("labelCurrent", "" + CurrentModes[0] + CurrentModes[1] + CurrentModes[2] + CurrentModes[3]);
+                n.AddValue("labelTarget", "" + TargetModes[0] + TargetModes[1] + TargetModes[2] + TargetModes[3]);
                 n.AddValue("trailLength", TrailLength.ToString("0.###", CultureInfo.InvariantCulture));
                 n.AddValue("exposure", Exposure.ToString("0.###", CultureInfo.InvariantCulture));
                 string typeList = "";
                 foreach (VesselType t in CaptureTypes) typeList += (typeList.Length > 0 ? ", " : "") + t;
                 n.AddValue("vesselTypes", typeList.Length > 0 ? typeList : "None");
-                n.AddValue("sizeScaling", SizeScaling.ToString());
                 n.AddValue("influence", SizeGrowth.ToString("0.###", CultureInfo.InvariantCulture));
+                n.AddValue("minIconSize", MinSizeScale.ToString("0.###", CultureInfo.InvariantCulture));
                 n.AddValue("showDebris", ShowDebris.ToString());
-                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(UserFile));
-                n.Save(UserFile);
+                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file));
+                n.Save(file);
+                return true;
             }
             catch (Exception ex)
             {
                 Log.Warn("Could not save menu settings: " + ex.Message);
+                return false;
             }
         }
 
-        private static void LoadUser()
+        // ---- presets: a named copy of all menu settings (not pins, notes or per-vessel cameras) ----
+
+        private static string PresetDir
+        {
+            get { return System.IO.Path.Combine(KSPUtil.ApplicationRootPath, "GameData/RealShipIcons/PluginData/Presets"); }
+        }
+
+        /// <summary>Keeps letters, digits, space, - and _ (the name becomes a file name).</summary>
+        public static string CleanPresetName(string name)
+        {
+            string r = "";
+            foreach (char c in (name ?? ""))
+                if (char.IsLetterOrDigit(c) || c == ' ' || c == '-' || c == '_') r += c;
+            r = r.Trim();
+            return r.Length > 24 ? r.Substring(0, 24).Trim() : r;
+        }
+
+        public static List<string> PresetNames()
+        {
+            List<string> list = new List<string>();
+            try
+            {
+                if (System.IO.Directory.Exists(PresetDir))
+                    foreach (string f in System.IO.Directory.GetFiles(PresetDir, "*.cfg"))
+                        list.Add(System.IO.Path.GetFileNameWithoutExtension(f));
+                list.Sort(StringComparer.OrdinalIgnoreCase);
+            }
+            catch (Exception ex) { Log.Warn("Could not list presets: " + ex.Message); }
+            return list;
+        }
+
+        public static bool SavePreset(string name)
+        {
+            name = CleanPresetName(name);
+            return name.Length > 0 && SaveUserTo(System.IO.Path.Combine(PresetDir, name + ".cfg"));
+        }
+
+        public static bool LoadPreset(string name)
+        {
+            bool open = DropdownOpen;                  // the shared dropdown state is not part of a preset
+            bool ok = LoadUserFrom(System.IO.Path.Combine(PresetDir, CleanPresetName(name) + ".cfg"));
+            DropdownOpen = open;
+            if (ok) SaveUser();
+            return ok;
+        }
+
+        public static void DeletePreset(string name)
         {
             try
             {
-                if (!System.IO.File.Exists(UserFile)) return;
-                ConfigNode n = ConfigNode.Load(UserFile);
-                if (n == null) return;
+                string f = System.IO.Path.Combine(PresetDir, CleanPresetName(name) + ".cfg");
+                if (System.IO.File.Exists(f)) System.IO.File.Delete(f);
+            }
+            catch (Exception ex) { Log.Warn("Could not delete preset: " + ex.Message); }
+        }
+
+        private static void LoadUser() { LoadUserFrom(UserFile); }
+
+        private static bool LoadUserFrom(string file)
+        {
+            try
+            {
+                if (!System.IO.File.Exists(file)) return false;
+                ConfigNode n = ConfigNode.Load(file);
+                if (n == null) return false;
                 ReadFloat(n, "mapIconScale", ref MapIconScale, 0.25f, 5f);
                 ReadFloat(n, "listIconScale", ref ListIconScale, 0.25f, 5f);
-                ReadFloat(n, "influence", ref SizeGrowth, 0.5f, 2.5f);
+                ReadFloat(n, "influence", ref SizeGrowth, 0.1f, 2.5f);
+                ReadFloat(n, "minIconSize", ref MinSizeScale, 0.25f, 3f);
                 ReadBool(n, "animatedMode", ref Animated);
                 ReadBool(n, "enabled", ref Enabled);
                 ReadInt(n, "quality", ref Quality, 0, 2);
-                ReadBool(n, "declutter", ref Declutter);
+                ReadBool(n, "spreadLabels", ref SpreadLabels);
                 ReadBool(n, "orbitTrails", ref OrbitTrails);
                 ReadBool(n, "customLabels", ref CustomLabels);
                 ReadBool(n, "hoverGrow", ref HoverGrow);
                 ReadBool(n, "iconOutline", ref IconOutline);
                 ReadBool(n, "accentStripes", ref AccentStripes);
+                ReadBool(n, "notesEnabled", ref NotesEnabled);
+                ReadFloat(n, "hoverArea3", ref HoverArea, 0.2f, 2f);
+                ReadBool(n, "dropdownButton", ref DropdownButton);
+                ReadBool(n, "dropdownOpen", ref DropdownOpen);
+                ReadInt(n, "notesMode", ref NotesMode, 1, 2);
+                ReadBool(n, "pinnedEnabled", ref PinnedEnabled);
+                ReadAdvTopics(n);
                 ReadFloat(n, "trailLength", ref TrailLength, 0.05f, 0.9f);
-                ReadFloat(n, "labelScale", ref LabelScale, 0.6f, 2.5f);
+                ReadFloat(n, "labelScale", ref LabelScale, 0.1f, 2.5f);
                 ReadBool(n, "labelBox", ref LabelBox);
                 LabelModesFromString(n.GetValue("labelModes2"));
-                ReadBool(n, "sizeScaling", ref SizeScaling);
+                string pm = n.GetValue("labelPinned");
+                if (pm != null && pm.Trim().Length == 4)
+                    for (int i = 0; i < 4; i++) { int m = pm.Trim()[i] - '0'; if (m >= 0 && m <= 2) SetPinnedMode(i, m); }                for (int r = 0; r < 2; r++)
+                {
+                    string rm = n.GetValue(r == 0 ? "labelCurrent" : "labelTarget");
+                    if (rm != null && rm.Trim().Length == 4)
+                        for (int i = 0; i < 4; i++) { int m = rm.Trim()[i] - '0'; if (m >= 0 && m <= 2) SetRoleMode(r == 0, i, m); }
+                }
+
                 ReadBool(n, "showDebris", ref ShowDebris);
                 ReadFloat(n, "exposure", ref Exposure, 0.3f, 2.5f);
                 ReadOrientation(n.GetValue("orientationMode"));
                 string ut = n.GetValue("vesselTypes");
                 if (ut != null && ut.Trim().Equals("None", StringComparison.OrdinalIgnoreCase)) CaptureTypes.Clear();
                 else ParseTypes(ut);
+                return true;
             }
             catch (Exception ex)
             {
                 Log.Warn("Could not read menu settings: " + ex.Message);
+                return false;
             }
         }
 
         /// <summary>On-screen size multiplier for a craft whose longest dimension is extent metres.</summary>
         public static float SizeScaleFor(float extent)
         {
-            if (!SizeScaling || extent <= 0.01f) return 1f;
-            float s = Mathf.Pow(Mathf.Max(1f, extent / Mathf.Max(0.5f, SizeReference)), SizeExponent * SizeGrowth);
+            if (extent <= 0.01f) return 1f;
+            float s = Mathf.Pow(extent / Mathf.Max(0.5f, SizeReference), SizeExponent * SizeGrowth);
             return Mathf.Clamp(s, MinSizeScale, Mathf.Max(MinSizeScale, MaxSizeScale));
         }
 
@@ -380,24 +611,31 @@ namespace RealShipIcons
                 ReadFloat(n, "listIconScale", ref ListIconScale, 0.25f, 5f);
                 ReadFloat(n, "sizeReferenceMeters", ref SizeReference, 0.5f, 500f);
                 ReadFloat(n, "sizeExponent", ref SizeExponent, 0f, 2f);
-                ReadFloat(n, "sizeInfluence", ref SizeGrowth, 0.5f, 2.5f);
+                ReadFloat(n, "sizeInfluence", ref SizeGrowth, 0.1f, 2.5f);
                 ReadBool(n, "enabled", ref Enabled);
                 ReadInt(n, "quality", ref Quality, 0, 2);
-                ReadBool(n, "declutter", ref Declutter);
+                ReadBool(n, "spreadLabels", ref SpreadLabels);
+                ReadFloat(n, "spreadRangeKm", ref SpreadRangeKm, 1f, 100000f);
                 ReadBool(n, "orbitTrails", ref OrbitTrails);
                 ReadBool(n, "customLabels", ref CustomLabels);
                 ReadBool(n, "hoverGrow", ref HoverGrow);
                 ReadBool(n, "iconOutline", ref IconOutline);
                 ReadBool(n, "accentStripes", ref AccentStripes);
+                ReadBool(n, "notesEnabled", ref NotesEnabled);
+                ReadFloat(n, "hoverArea3", ref HoverArea, 0.2f, 2f);
+                ReadBool(n, "dropdownButton", ref DropdownButton);
+                ReadBool(n, "dropdownOpen", ref DropdownOpen);
+                ReadInt(n, "notesMode", ref NotesMode, 1, 2);
+                ReadBool(n, "pinnedEnabled", ref PinnedEnabled);
+                ReadAdvTopics(n);
                 ReadFloat(n, "trailLength", ref TrailLength, 0.05f, 0.9f);
                 ReadInt(n, "labelMode", ref DefaultLabelMode, 0, 3);
-                ReadFloat(n, "labelScale", ref LabelScale, 0.6f, 2.5f);
+                ReadFloat(n, "labelScale", ref LabelScale, 0.1f, 2.5f);
                 ReadBool(n, "labelBox", ref LabelBox);
-                ReadFloat(n, "minSizeScale", ref MinSizeScale, 0.25f, 4f);
+                ReadFloat(n, "minSizeScale", ref MinSizeScale, 0.25f, 3f);
                 ReadFloat(n, "maxSizeScale", ref MaxSizeScale, 0.25f, 16f);
 
                 ReadBool(n, "debug", ref Log.Verbose);
-                ReadBool(n, "sizeScaling", ref SizeScaling);
                 ReadBool(n, "backfill", ref Backfill);
                 ReadBool(n, "showDebris", ref ShowDebris);
                 ReadBool(n, "keepStockTint", ref KeepStockTint);
@@ -437,7 +675,7 @@ namespace RealShipIcons
             LoadUser();
 
             Log.Info("Settings: icon " + IconSize + "-" + MaxIconSize + "px, view yaw " + ViewYaw + " pitch " + ViewPitch +
-                     ", size scaling " + SizeScaling + ", backfill " + Backfill + ", capture layer " + CaptureLayer + ".");
+                     ", backfill " + Backfill + ", capture layer " + CaptureLayer + ".");
         }
 
         private static void ReadBool(ConfigNode n, string key, ref bool field)

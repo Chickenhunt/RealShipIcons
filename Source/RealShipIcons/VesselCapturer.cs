@@ -80,6 +80,7 @@ namespace RealShipIcons
                 pendingRefresh.Clear();
                 nextScan = 0f;
             }
+            if (Settings.Animated && !leaving && map && now >= nextThrustCheck) CheckThrust(now);
             if (Settings.Animated && !leaving && now >= nextAnim) AnimateActive(now);
             if (leaving || now < nextScan) return;
             nextScan = now + ScanInterval;
@@ -120,6 +121,44 @@ namespace RealShipIcons
         /// icon does not jump around.
         /// </summary>
         private int animStable;
+
+        // Engine exhaust only exists in the quick repeat photos if it was there during the last full photo, so a full
+        // photo is requested shortly after the flown vessel's engines start or stop.
+        private float nextThrustCheck;
+        private float lastThrustPhoto = -100f;
+        private Guid thrustId;
+        private bool wasThrusting;
+
+        private static bool IsThrusting(Vessel v)
+        {
+            if (v == null || v.parts == null) return false;
+            for (int i = 0; i < v.parts.Count; i++)
+            {
+                Part p = v.parts[i];
+                if (p == null || p.Modules == null) continue;
+                for (int m = 0; m < p.Modules.Count; m++)
+                {
+                    ModuleEngines e = p.Modules[m] as ModuleEngines;
+                    if (e != null && e.EngineIgnited && e.finalThrust > 0.01f) return true;
+                }
+            }
+            return false;
+        }
+
+        private void CheckThrust(float now)
+        {
+            nextThrustCheck = now + 0.2f;
+            Vessel v = FlightGlobals.ActiveVessel;
+            if (!FlightGlobals.ready || v == null || !Eligible(v)) return;
+            bool t = IsThrusting(v);
+            if (thrustId != v.id) { thrustId = v.id; wasThrusting = t; return; }
+            if (t == wasThrusting) return;
+            wasThrusting = t;
+            if (!t || now - lastThrustPhoto < 1.5f) return;      // engines stopping: the exhaust already vanishes by itself
+            lastThrustPhoto = now;
+            urgentAt[v.id] = now + 0.3f;                          // let the plume build up first
+            nextScan = 0f;
+        }
 
         private void AnimateActive(float now)
         {
@@ -235,6 +274,28 @@ namespace RealShipIcons
             return age >= interval ? age / interval : 0f;
         }
 
+        // The picture is cropped to what is visible, so exhausts stretch it and the craft looks smaller on the map. The
+        // crop of the last photo taken without thrust is the reference; the icon is drawn bigger by the difference.
+        private struct IdleCrop { public float Crop; public int Parts; }
+        private readonly Dictionary<Guid, IdleCrop> idleCrop = new Dictionary<Guid, IdleCrop>();
+
+        private float CompFor(Vessel v, SnapshotResult shot)
+        {
+            if (shot.Crop <= 0.001f || v.parts == null) return 1f;
+            if (!IsThrusting(v))
+            {
+                IdleCrop ic = new IdleCrop();
+                ic.Crop = shot.Crop;
+                ic.Parts = v.parts.Count;
+                idleCrop[v.id] = ic;
+                return 1f;
+            }
+            IdleCrop r;
+            if (!idleCrop.TryGetValue(v.id, out r) || r.Parts != v.parts.Count || r.Crop <= 0.001f) return 1f;
+            float ratio = shot.Crop / r.Crop;
+            return ratio < 1.05f ? 1f : Mathf.Min(ratio, 3f);
+        }
+
         private void Capture(Vessel v, float now)
         {
             lastCapture[v.id] = now;       // set first: a failure must not be retried every 0.25 s
@@ -249,6 +310,7 @@ namespace RealShipIcons
                     Log.Dbg("Nothing to photograph for '" + v.vesselName + "'.");
                     return;
                 }
+                shot.Comp = CompFor(v, shot);
                 IconCache.Store(v.id, shot);
                 Log.Dbg("Photographed '" + v.vesselName + "' (" + v.parts.Count + " parts) in " +
                         sw.ElapsedMilliseconds + " ms.");
