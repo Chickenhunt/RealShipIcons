@@ -1,0 +1,6 @@
+Version V2.1 for Kerbal Space Program 1.12.5
+
+Set the default label preset on "current" and "target" vessel names on "hover mode"
+Fixed labels sometimes being shaky
+Fixed labels overlapping the escape menu
+Vessels that are pinned and also have a note, now show their notes even when notes is set on hover mode

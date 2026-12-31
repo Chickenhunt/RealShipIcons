@@ -1,0 +1,58 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <AssemblyName>RealShipIcons</AssemblyName>
+    <RootNamespace>RealShipIcons</RootNamespace>
+    <LangVersion>9.0</LangVersion>
+    <Version>0.1.0</Version>
+    <Nullable>disable</Nullable>
+    <DebugType>portable</DebugType>
+
+    <!--
+      Point this at your KSP install. Override on the command line:
+        dotnet build -p:KSPRoot="D:\Games\KSP"
+      The Managed folder is KSP_x64_Data\Managed on Windows/Linux and
+      KSP.app/Contents/Resources/Data/Managed on macOS (override KSPManaged then).
+    -->
+    <KSPRoot Condition="'$(KSPRoot)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Kerbal Space Program</KSPRoot>
+    <KSPManaged Condition="'$(KSPManaged)' == ''">$(KSPRoot)\KSP_x64_Data\Managed</KSPManaged>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Lets you build with the .NET SDK on any OS without a .NET Framework install. -->
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Every Unity module (Core, IMGUI, UI, Animation, ...). Avoids chasing missing-module errors one by one. -->
+    <UnityDlls Include="$(KSPManaged)\UnityEngine*.dll" />
+    <Reference Include="@(UnityDlls)">
+      <Private>false</Private>
+    </Reference>
+
+    <Reference Include="Assembly-CSharp">
+      <HintPath>$(KSPManaged)\Assembly-CSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Assembly-CSharp-firstpass">
+      <HintPath>$(KSPManaged)\Assembly-CSharp-firstpass.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- Copy the built DLL into the GameData folder of this repo, and optionally into your KSP install. -->
+  <Target Name="CopyToGameData" AfterTargets="Build">
+    <PropertyGroup>
+      <RepoGameData>$(MSBuildThisFileDirectory)..\..\GameData\RealShipIcons</RepoGameData>
+    </PropertyGroup>
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(RepoGameData)\Plugins" />
+    <ItemGroup>
+      <ModFiles Include="$(RepoGameData)\**\*" />
+    </ItemGroup>
+    <Copy Condition="'$(DeployToKSP)' == 'true' And Exists('$(KSPRoot)\GameData')"
+          SourceFiles="@(ModFiles)"
+          DestinationFiles="@(ModFiles->'$(KSPRoot)\GameData\RealShipIcons\%(RecursiveDir)%(Filename)%(Extension)')" />
+  </Target>
+
+</Project>
